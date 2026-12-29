@@ -53,6 +53,7 @@ article{height:135vh}article:last-child{height:100vh}
 .card button:hover{background:var(--accent)}
 #rail{position:fixed;z-index:3;left:0;right:0;bottom:max(2.4vh,14px);display:flex;justify-content:center;gap:24px;visibility:hidden}
 .in-gallery #rail{visibility:visible}
+.in-gallery .pin,.in-gallery .block,.in-gallery #about{visibility:hidden!important;transition:none!important} /* never slide across a project after a jump */
 #rail a{min-height:44px;display:flex;align-items:center;color:#8fa9a8;text-decoration:none;font-size:14px}
 #rail a:hover,#rail [aria-current]{color:#fff}#rail [aria-current]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:7px}
 
