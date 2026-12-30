@@ -4,8 +4,9 @@ import * as written from './notes.js';
 import { buildSite, printer, studio, cable, SPAN, ROCKET, Y, R, RF } from './rocket.js';
 import { bakeClouds } from './clouds.js';
 import { standIns } from './standins.js';
-import { Pen } from './pen.js';
-import { Ascii, GROUND } from './ascii.js';
+import { Pen, hash } from './pen.js';
+import { Ascii } from './ascii.js';
+import { LOAD, measure, drawLoad } from './loads.js';
 
 const $ = s => document.querySelector(s), clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), step = (a, b, v) => { v = clamp((v - a) / (b - a)); return v * v * (3 - 2 * v); }, lerp = (a, b, t) => a + (b - a) * t;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -17,11 +18,61 @@ document.querySelectorAll('[data-name]').forEach(e => e.textContent = me.name); 
 document.documentElement.style.setProperty('--accent', colours.accent); $('#program').textContent = me.program; $('#school').textContent = me.school;
 $('#about').innerHTML = `<h2>Who am I?</h2><p>${esc(me.about).replaceAll(esc(me.name), `<span class="name">${esc(me.name)}</span>`)}</p>`;
 $('#contact').innerHTML = me.links.map(l => l.url ? `<a href="${esc(l.url.includes('@') && !l.url.includes(':') ? 'mailto:' + l.url : l.url)}"${l.url.includes('@') ? '' : ' target="_blank" rel="noopener"'}>${esc(l.label)}</a>` : `<span>${esc(l.label)} (not added yet)</span>`).join('');
-const openText = p => p.image ? 'show photo and sketch' : 'show model and sketch';
-$('#projects').innerHTML = projects.map((p, i) => `<article id="p${i + 1}" class="${i % 2 ? 'right' : 'left'}"><div class="card"><h2>${esc(p.title)}</h2><p class="kind">${esc(p.kind)}</p><p class="does">${esc(p.does)}</p><dl><dt>My role</dt><dd>${esc(p.role)}</dd>${p.result ? `<dt>Result</dt><dd>${esc(p.result)}</dd>` : ''}</dl><div class="more"><button data-open="${i}" aria-pressed="false">${openText(p)}</button>${p.link ? `<a href="${esc(p.link.url)}" target="_blank" rel="noopener">${esc(p.link.label)}</a>` : ''}</div></div></article>`).join('');
+const slugs = projects.map(p => p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')), facts = p => `<dl><dt>My role</dt><dd>${esc(p.role)}</dd>${p.result ? `<dt>Result</dt><dd>${esc(p.result)}</dd>` : ''}</dl>`, codeLink = p => p.link ? `<a href="${esc(p.link.url)}" target="_blank" rel="noopener">${esc(p.link.label)}</a>` : '';
+$('#projects').innerHTML = projects.map((p, i) => `<article id="p${i + 1}" class="${i % 2 ? 'right' : 'left'}"><div class="card"><h2>${esc(p.title)}</h2><p class="kind">${esc(p.kind)}</p><p class="does">${esc(p.does)}</p>${facts(p)}<div class="more"><a class="go" href="#${slugs[i]}">open project</a>${codeLink(p)}</div></div></article>`).join('');
 $('#rail').innerHTML = projects.map((p, i) => `<a href="#p${i + 1}">${esc(p.title)}</a>`).join('');
 const lower = list => list.map(n => n.length > 1 && !/[=≤]/.test(n[0]) ? [n[0].toLowerCase(), ...n.slice(1)] : n), notes = lower(written.notes), cloudNotes = lower(written.cloudNotes);
 const cards = document.querySelectorAll('.card');
+
+// ---------- project pages. Each has its own address, such as #talos.
+// want is the page asked for, page is the one on screen (-1 is none). paged is true once the tiles have cleared and the page scrolls by itself.
+const sheet = $('#page'), asked = () => slugs.indexOf(location.hash.slice(1)), jump = y => scrollTo({ top: y, behavior: 'instant' });
+let swap = null, want = asked(), page = -1, paged = false, reveal = 0, pageY = 0, backY = null, thenTop = false;
+function mount(i) {
+  const p = projects[i], n = (i + 1) % projects.length; page = i; pageY = 0; sheet.hidden = false; sheet.style.transform = $('#sketch').style.transform = ''; document.title = `${p.title}, ${me.name}`; $('header a[href^="#p"]').href = `#p${i + 1}`;
+  sheet.innerHTML = `<div class="spread${i % 2 ? ' swap' : ''}"><div class="head"><a class="back" href="#p${i + 1}">back to projects</a><h1 tabindex="-1">${esc(p.title)}</h1><p class="kind">${esc(p.kind)}</p></div><div class="info"><p class="does">${esc(p.does)}</p>${facts(p)}${p.link ? `<div class="more">${codeLink(p)}</div>` : ''}</div><div class="figure" role="img" aria-label="${esc(p.title)}, ${p.image ? 'photo' : 'stand-in model'} with sketched labels"></div></div>`
+    + (p.story || []).map(s => `<section class="part">${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.text ? `<p>${esc(s.text)}</p>` : ''}${s.image ? `<figure><img src="${esc(s.image)}" alt="${esc(s.caption || s.title || p.title)}" loading="lazy">${s.caption ? `<figcaption>${esc(s.caption)}</figcaption>` : ''}</figure>` : ''}</section>`).join('')
+    + `<a class="next" href="#${slugs[n]}"><span>next project</span><strong>${esc(projects[n].title)}</strong></a>`;
+}
+function unmount() { const i = page; page = -1; sheet.hidden = true; sheet.innerHTML = ''; sheet.style.transform = $('#sketch').style.transform = ''; document.title = `${me.name}, engineering portfolio`; $('header a[href^="#p"]').href = '#p1'; clip(null); if (want < 0) { document.querySelectorAll('.go')[i].focus({ preventScroll: true }); if (thenTop) scrollTo({ top: 0 }); } thenTop = false; }
+const settlePage = on => { paged = on; document.body.classList.toggle('paged', on); };
+if (want >= 0) { mount(want); reveal = 1; settlePage(true); document.body.classList.add('flying', 'on-page'); } // someone opened a project's link directly
+const spotY = i => gTop + i * artH;
+function route(hashTo) { // hashTo is set when a link was clicked, and empty for the browser's back and forward buttons
+  want = asked(); if (want >= 0) { if (page < 0) { const y = scrollY; backY = Math.abs((y - gTop) / artH - want) < .5 ? y : spotY(want); jump(backY); } else if (want != page) backY = spotY(want); }
+  else if (page >= 0 && hashTo) { const n = /^#p(\d+)$/.exec(hashTo); if (n) { if (n[1] - 1 != page || backY == null) backY = spotY(n[1] - 1); } else thenTop = true; }
+}
+addEventListener('popstate', () => route());
+document.addEventListener('click', e => { const a = e.target.closest('a[href^="#"]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; const h = a.getAttribute('href'); if (page < 0 && !slugs.includes(h.slice(1))) return; e.preventDefault(); if (h != location.hash) history.pushState(null, '', h); route(h); });
+addEventListener('keydown', e => { if (e.key == 'Escape' && page >= 0 && want >= 0 && !$('#contact').matches(':popover-open')) $('#page .back').click(); });
+// Cuts the project text into the same tiles as the ASCII behind it, so the whole screen breaks up together
+function clip(open) {
+  const kx = document.documentElement.clientWidth / W, w = ascii.cw * 8 * kx, h = ascii.ch * 4;
+  for (const el of swap ? [swap.el] : [...cards, $('#rail')]) { if (open == null) { el.style.clipPath = ''; continue; } const r = el.getBoundingClientRect(); if (r.bottom < 0 || r.top > H) continue; let d = 'M0 0'; for (let y = Math.floor(Math.max(0, r.top) / h); y * h < Math.min(H, r.bottom); y++) for (let x = Math.floor(r.left / w); x * w < r.right; x++) if (hash(x, y) >= open) d += `M${(x * w - r.left).toFixed(1)} ${(y * h - r.top).toFixed(1)}h${w.toFixed(1)}v${h}h${-w.toFixed(1)}z`; el.style.clipPath = `path("${d}")`; }
+}
+// Straight from one project to the next: the old page is lifted on top and cut away in tiles, with the new one already underneath
+function lift() { const el = sheet.cloneNode(true), y = scrollY, b = figure(); el.removeAttribute('id'); el.className = 'sheet leaving'; el.inert = true; el.style.top = -y + 'px'; b.y -= y; sheet.after(el); swap = { i: page, el, b, t: 0 }; }
+function endSwap() { swap?.el.remove(); swap = null; }
+const arrive = () => { jump(0); $('#page h1').focus({ preventScroll: true }); };
+// Where the picture sits on the page, in canvas pixels
+const figure = () => { const f = $('#page .figure').getBoundingClientRect(), o = sketch.getBoundingClientRect(), q = W / o.width; return { x: (f.left - o.left) * q, y: (f.top - o.top) * H / o.height, s: f.width * q }; };
+const picture = (i, b, t) => { sc.drawImage(shots[i].img, b.x, b.y, b.s, b.s); sketchShot(projects[i], b, t); };
+const tiles = (keep, w = ascii.cw * 8, h = ascii.ch * 4) => { const p = new Path2D; for (let y = 0; y * h < H; y++) for (let x = 0; x * w < W; x++) if (keep(hash(x, y))) p.rect(x * w, y * h, w, h); return p; };
+// Moves the transition along, once per frame
+function turnPage(ease, dt) {
+  if (want != page) endSwap(); if (page >= 0 && want >= 0 && want != page) { if (paged && !calm && shots[page].img) lift(); mount(want); if (paged) arrive(); }
+  if (swap) { swap.t += dt / .7; jump(0); if (swap.t >= 1.22) endSwap(); else clip(swap.t); }
+  if (page < 0) { if (want < 0) return; mount(want); }
+  if (want == page) {
+    if (paged) return; reveal = calm ? 1 : lerp(reveal, 1.02, ease(3));
+    if (reveal >= 1) { reveal = 1; settlePage(true); sheet.style.transform = sketch.style.transform = ''; jump(pageY); clip(null); $('#page h1').focus({ preventScroll: true }); }
+  } else {
+    if (paged) { pageY = scrollY; settlePage(false); sheet.style.transform = sketch.style.transform = `translateY(${-pageY}px)`; }
+    reveal = calm ? 0 : lerp(reveal, 0, ease(6)); if (reveal < .01) reveal = 0;
+  }
+  if (!paged) { if (Math.abs(scrollY - backY) > 1) jump(backY); if (reveal) clip(reveal); else unmount(); }
+  document.body.classList.toggle('turning', page >= 0 && !paged); document.body.classList.toggle('on-page', page >= 0 && reveal > .5);
+}
 
 // ---------- layers
 const gl = $('#gl'), sketch = $('#sketch'), sc = sketch.getContext('2d'), pen = new Pen(sc), ascii = new Ascii($('#ascii'));
@@ -32,7 +83,7 @@ if (renderer) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   const env = studio(renderer); stand = standIns(renderer, env); site = buildSite(me.hull, bakeClouds(renderer)); site.scene.environment = env; site.scene.environmentIntensity = .55; print = printer(renderer, colours.flame); cam = new THREE.PerspectiveCamera(40, 1, 1, 6000);
 }
-const shots = projects.map(p => { const s = { img: stand[p.standIn] }; if (p.image) { const im = new Image; im.onload = () => { const q = Math.max(im.width, im.height), c = Object.assign(document.createElement('canvas'), { width: q, height: q }); c.getContext('2d').drawImage(im, (q - im.width) / 2, (q - im.height) / 2); s.img = c; s.grid = null; }; im.src = p.image; } return s; });
+const shots = projects.map(p => { const s = { img: stand[p.standIn] }; if (p.image) { const im = new Image; im.onload = () => { const q = Math.max(im.width, im.height), c = Object.assign(document.createElement('canvas'), { width: q, height: q }); c.getContext('2d').drawImage(im, (q - im.width) / 2, (q - im.height) / 2); s.img = c; s.grid = s.hero = s.map = null; }; im.src = p.image; } return s; });
 
 // ---------- size
 let spots = null; // where the chalk notes sit, worked out once the scene is on screen
@@ -42,9 +93,9 @@ function size() { spots = null;
   W = innerWidth; H = innerHeight; D = Math.min(devicePixelRatio, 2); phone = W < 760; sketch.width = W * D; sketch.height = H * D; ascii.size(W, H, D);
   // on phones the picture takes whatever room the longest project text leaves above it
   const text = phone ? Math.max(...[...document.querySelectorAll('.card')].map(c => c.lastElementChild.getBoundingClientRect().bottom - c.firstElementChild.getBoundingClientRect().top)) : 0, room = Math.max(H - 78 - text - 72, 180);
-  const s = phone ? Math.min(W * .98, room) : Math.min(W * .56, H * .8); boxes = projects.map((_, i) => ({ s, x: (phone ? W * .5 : i % 2 ? W * .31 : W * .69) - s / 2, y: (phone ? 60 + room / 2 : H * .475) - s / 2 })); for (const q of shots) q.grid = null;
+  const s = phone ? Math.min(W * .98, room) : Math.min(W * .56, H * .8); boxes = projects.map((_, i) => ({ s, x: (phone ? W * .5 : i % 2 ? W * .31 : W * .69) - s / 2, y: (phone ? 60 + room / 2 : H * .475) - s / 2 })); for (const q of shots) q.grid = q.hero = null;
   if (renderer) { const pr = Math.min(D, 1.75) * quality; renderer.setPixelRatio(pr); renderer.setSize(W, H, false); print.size(gl.width, gl.height, Math.max(2, Math.round((phone ? 1.6 : 2.4) * pr))); cam.aspect = W / H; small?.dispose(); small = new THREE.WebGLRenderTarget(ascii.cols * 2, ascii.rows * 3); small.px = new Uint8Array(ascii.cols * ascii.rows * 24); }
-  heroH = $('#top').offsetHeight; gTop = $('#projects').offsetTop; artH = $('#p1').offsetHeight;
+  heroH = $('#top').offsetHeight; gTop = $('#projects').offsetTop; artH = $('#p1').offsetHeight; if (page >= 0) backY = spotY(want < 0 ? page : want);
 }
 addEventListener('resize', size); size();
 
@@ -57,8 +108,6 @@ $('#top').addEventListener('pointerdown', e => { if (e.pointerType == 'mouse' &&
 addEventListener('pointerup', () => { if (drawing) drawing.t = now; down = drawing = null; });
 $('#top').addEventListener('click', e => { if (e.target.closest('a,button,.block,#about') || scrollY > H * .2) return; const last = chalk.at(-1); if (last && now - last.t < .05) return; if (pick(e.clientX, e.clientY)) toggle(); });
 const toggle = () => { openTo = openTo ? 0 : 1; document.body.classList.toggle('open', !!openTo); $('#about').inert = !openTo; $('#apart').setAttribute('aria-expanded', !!openTo); $('#apart').textContent = openTo ? 'put it back' : 'who am i?'; }; $('#apart').onclick = toggle;
-let shown = -1, reveal = 0; document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { shown = shown == b.dataset.open ? -1 : +b.dataset.open; label(); });
-const label = () => document.querySelectorAll('[data-open]').forEach(b => { const on = shown == b.dataset.open; b.setAttribute('aria-pressed', on); b.textContent = on ? 'back to ascii' : openText(projects[b.dataset.open]); });
 function pick(x, y) { if (!renderer) return null; ray.setFromCamera(new THREE.Vector2(x / W * 2 - 1, 1 - y / H * 2), cam); for (const h of ray.intersectObject(site.rocket, true)) { let o = h.object; while (o && !info[o.name]) o = o.parent; if (o) return o.name; } return null; }
 
 // ---------- sketch helpers: 3D points to screen points
@@ -175,11 +224,12 @@ function aim(turn, tilt, rise, open, drop = 0) {
   cam.setViewOffset(W, H, phone ? 0 : -W * (.15 + open * .02), phone ? H * (.115 + open * .1) : 0, W, H); cam.updateMatrixWorld();
 }
 let now = 0, last = 0, clock = 0, born = 0, lastAscii = 0, shadowAt = 0, lastPick = 0, rocketGrid;
+let loadOf = -1, loadT = 0, closest = 1, visits = 0; // the project whose picture is loading, how far along, and the nearest we have scrolled to it
 function frame(ms) {
   requestAnimationFrame(frame); if (ms - last < 12) return; const dt = Math.min(.2, (ms - last) / 1000 || 0), ease = r => 1 - Math.exp(-r * dt); last = ms; now += dt; if (!calm) clock += dt; if (document.hidden) return;
   if (document.hasFocus() && now > 4) { slow = dt > .03 ? slow + 1 : Math.max(0, slow - 1); if (slow > 45 && quality > .5) { quality -= .25; slow = 0; size(); } }
-  const y = scrollY, apart = openTo * (1 - step(.015, .09, clamp(scrollY / (heroH - H))));
-  const p = clamp(y / (heroH - H)), k = (y - gTop) / artH, i = clamp(Math.floor(k), 0, projects.length - 1), cover = step(.36, .74, p);
+  turnPage(ease, dt); const y = paged ? backY : scrollY, apart = openTo * (1 - step(.015, .09, clamp(y / (heroH - H))));
+  const p = clamp(y / (heroH - H)), k = (y - gTop) / artH, cover = step(.36, .74, p);
   ptr.sx = lerp(ptr.sx, ptr.in ? ptr.x / W - .5 : 0, ease(4)); ptr.sy = lerp(ptr.sy, ptr.in ? ptr.y / H - .5 : 0, ease(4)); openE = calm ? apart : lerp(openE, apart, ease(p > .01 ? 12 : 4)); if (openE < .001) openE = 0; // scrolling pulls the parts back together for launch
   for (const c of cards) { const t = c.getBoundingClientRect().top / H; c.style.opacity = t < 0 ? 1 - step(.02, .28, -t) : 1 - step(.3, .8, t); }
   document.body.classList.toggle('flying', p > .06); document.body.classList.toggle('in-gallery', k > -.3);
@@ -201,12 +251,24 @@ function frame(ms) {
 
   // ASCII: rocket to project one, then project to project
   if (cover > 0 || !renderer) {
-    const g = n => { const s = shots[n], b = boxes[n]; return s?.img ? s.grid ||= ascii.grid(s.img, b.x, b.y, b.s) : null; }, near = clamp(Math.round(k), 0, projects.length - 1), f = clamp(k - i);
-    if (shown >= 0 && (near != shown || k < -.4)) { shown = -1; label(); } if (shown >= 0) reveal = calm ? 1 : lerp(reveal, 1.02, ease(3)); else reveal = calm ? 0 : lerp(reveal, 0, ease(6)); if (reveal < .01) reveal = 0;
-    if (reveal && shots[near].img) { const b = boxes[near]; sc.fillStyle = GROUND; sc.fillRect(0, 0, W, H); sc.fillStyle = '#1d3040'; sc.fillRect(b.x, b.y, b.s, b.s); sc.drawImage(shots[near].img, b.x, b.y, b.s, b.s); sketchShot(projects[near], b, clamp((reveal - .5) * 2)); }
-    if (now - lastAscii > 1 / 40) { lastAscii = now; const pt = ptr.in ? ptr : null;
-      if (k < 0) ascii.draw({ a: rocketGrid, b: g(0), mix: clamp((k + H / artH) / (H / artH - .1)), cover: renderer ? cover : 1, open: reveal, time: clock, pointer: pt });
-      else { const b = i < projects.length - 1 ? g(i + 1) : null; ascii.draw({ a: g(i), b, mix: b ? clamp((f - .3) / .6) : 0, shift: b ? (boxes[i + 1].x - boxes[i].x) / ascii.cw : 0, open: reveal, time: clock, pointer: pt }); } }
+    const g = n => { const s = shots[n], b = boxes[n]; return s?.img ? s.grid ||= ascii.grid(s.img, b.x, b.y, b.s) : null; }, near = clamp(Math.round(k), 0, projects.length - 1);
+    const redraw = now - lastAscii > 1 / 40, pt = ptr.in ? ptr : null; if (redraw) lastAscii = now;
+    if (page >= 0 && shots[page].img) {
+      const s = shots[page], to = figure(), hero = () => s.hero ||= ascii.grid(s.img, to.x, to.y, to.s); loadOf = near; loadT = LOAD; closest = Math.abs(k - near);
+      if (swap) { sc.save(); sc.clip(tiles(h => h < swap.t)); picture(page, to, clamp(swap.t * 1.4 - .3)); sc.restore(); sc.save(); sc.clip(tiles(h => h >= swap.t)); picture(swap.i, swap.b, 1); sc.restore(); if (redraw) ascii.draw({ a: hero(), open: swap.t - .22, upto: swap.t, time: clock }); }
+      else if (paged) { picture(page, to, 1); ascii.draw({ cover: 0 }); }
+      else { const m = near == page && pageY < 40 ? step(.35, 1, reveal) : 1, b = {}; for (const v in to) b[v] = lerp(boxes[page][v], to[v], m); picture(page, b, clamp((reveal - .5) * 2)); } // grows from its place in the gallery to its place on the page
+    }
+    if (paged) { if (!shots[page].img) ascii.draw({ cover: 0 }); }
+    else {
+      const edge = k < 0 ? .42 : .5, far = Math.abs(k - near), here = k > -.42;
+      if (!here) loadOf = -1; else if (loadOf != near) { loadOf = near; loadT = calm ? LOAD : 0; closest = far; visits++; } else loadT += dt;
+      closest = Math.min(closest, far); const from = Math.max(closest, .28), leave = far > from ? clamp((far - from) / Math.max(.02, edge - from)) : 0; // breaks up only when you scroll away from it
+      const s = shots[near]; let open = reveal; if (here && loadT < LOAD && s.img && page < 0) open = drawLoad(sc, s.map ||= measure(s.img), boxes[near], loadT, visits);
+      if (!here) { if (redraw) ascii.draw({ a: rocketGrid, b: ascii.blank, mix: clamp((k + H / artH) / (H / artH - .42)), cover: renderer ? cover : 1, time: clock, pointer: pt }); }
+      else if (open >= 1) ascii.draw({ cover: 0 });
+      else if (redraw) ascii.draw({ a: g(near), b: ascii.blank, mix: page < 0 ? leave : 0, open, time: clock, pointer: pt });
+    }
     document.querySelectorAll('#rail a').forEach((a, n) => n == near && k > -.3 ? a.hasAttribute('aria-current') || (a.setAttribute('aria-current', 'true'), $('#rail').scrollTo({ left: a.offsetLeft - 20, behavior: calm ? 'auto' : 'smooth' })) : a.removeAttribute('aria-current'));
   } else ascii.draw({ cover: 0 });
 }

@@ -24,6 +24,9 @@ export const colours = { accent: '#b9d6e8', flame: ['#08050a', '#54120f', '#cc36
 // notes:  sketch labels. x,y is the point on the photo, tx,ty is where the label sits (0 to 1). Move these when you add a photo.
 // Type sketch labels exactly as they should look, so units like N·m keep their capitals.
 // size, result, link: optional. Leave them out and that line disappears.
+// story:  optional. Extra sections further down the project's own page, in order. title, text, image and caption can each be left out:
+//         story: [{ title: 'the hard part', text: 'What went wrong and how you fixed it.', image: 'photos/talos-1.jpg', caption: 'first print' }],
+// The page's address comes from the title: 'Ground support cart' is at ryanchen.app/#ground-support-cart
 export const projects = [
   { title: 'Talos', kind: 'Five-axis robotic arm, 2026 to present',
     does: 'A 3D-printed arm with 420 mm of reach. My software mirrors its joint angles in a MuJoCo simulation.',
